@@ -92,6 +92,7 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::post('/settings', [AdminWebController::class, 'updateSettings'])->name('settings.update');
 
         // Database Migrations Runner (Admin-only)
-        Route::get('/migrate', [AdminWebController::class, 'runMigrations'])->name('migrate');
+        Route::get('/migrate', [AdminWebController::class, 'showMigrations'])->name('migrate');
+        Route::post('/migrate', [AdminWebController::class, 'runMigrations'])->name('migrate.run');
     });
 });

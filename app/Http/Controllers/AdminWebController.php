@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use App\Models\User;
@@ -1286,20 +1287,51 @@ class AdminWebController extends Controller
         return back()->with('success', 'Store branding and company details saved successfully.');
     }
 
-    public function runMigrations()
+    public function showMigrations()
     {
         if (!Auth::check() || Auth::user()->role !== 'admin') {
             abort(403, 'Unauthorized');
         }
 
-        Artisan::call('migrate', ['--force' => true]);
-        $migrateOutput = trim(Artisan::output());
+        $dbDriver = config('database.default');
+        $dbName = DB::connection()->getDatabaseName();
+
+        Artisan::call('migrate:status');
+        $statusOutput = trim(Artisan::output());
+        $pendingCount = substr_count($statusOutput, 'Pending');
+
+        return view('admin.system.migrate', compact('dbDriver', 'dbName', 'statusOutput', 'pendingCount'));
+    }
+
+    public function runMigrations(Request $request)
+    {
+        if (!Auth::check() || Auth::user()->role !== 'admin') {
+            abort(403, 'Unauthorized');
+        }
+
+        $action = $request->input('action', 'migrate');
+        $lines = [];
+
+        if ($action === 'migrate') {
+            Artisan::call('migrate', ['--force' => true]);
+            $lines[] = "=== php artisan migrate --force ===";
+            $lines[] = trim(Artisan::output()) ?: 'Nothing to migrate.';
+        }
 
         Artisan::call('view:clear');
+        $lines[] = trim(Artisan::output());
         Artisan::call('route:clear');
+        $lines[] = trim(Artisan::output());
         Artisan::call('config:clear');
+        $lines[] = trim(Artisan::output());
 
-        return redirect()->route('admin.dashboard')
-            ->with('success', 'Migrations executed: ' . ($migrateOutput ?: 'Nothing to migrate.'));
+        $output = implode("\n", array_filter($lines));
+        $msg = $action === 'migrate'
+            ? 'Database migrations and cache clear completed.'
+            : 'Application caches cleared successfully.';
+
+        return redirect()->route('admin.migrate')
+            ->with('success', $msg)
+            ->with('migrate_output', $output);
     }
 }
