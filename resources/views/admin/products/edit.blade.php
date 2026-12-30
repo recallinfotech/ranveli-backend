@@ -103,6 +103,8 @@
                        class="w-full bg-[#FAF7F2] border border-stone-300 rounded-lg px-4 py-2.5 text-sm focus:outline-none focus:border-[#3f0001]">
             </div>
 
+            @include('admin.products._tax_fields', ['product' => $product])
+
             @php
                 $primaryImg = $product->images->firstWhere('is_primary', true) ?? $product->images->first();
                 $galleryImages = $primaryImg ? $product->images->where('id', '!=', $primaryImg->id) : collect();

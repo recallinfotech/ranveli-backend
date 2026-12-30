@@ -11,13 +11,23 @@ use App\Models\Product;
 use App\Models\OrderReturn;
 use App\Models\Setting;
 use App\Services\OrderMailService;
+use App\Services\TaxCalculator;
 use Illuminate\Support\Str;
 
 class OrderController extends Controller
 {
     public static function formatOrder(Order $order): array
     {
-        $order->load('items');
+        $order->load('items.product');
+
+        $taxLines = $order->items->map(function ($item) {
+            return [
+                'lineTotal' => (float)$item->total_price,
+                'gstRate' => (float)($item->gst_rate ?? $item->product?->gst_rate ?? 5.0),
+                'taxIncluded' => (bool)($item->tax_included ?? $item->product?->tax_included ?? true),
+            ];
+        })->toArray();
+        $taxInfo = TaxCalculator::calculateLines($taxLines, (float)$order->discount_amount);
 
         return [
             'id' => (string)$order->id,
@@ -31,6 +41,9 @@ class OrderController extends Controller
             'couponCode' => $order->coupon_code,
             'shippingFee' => (float)$order->shipping_fee,
             'taxAmount' => (float)$order->tax_amount,
+            'extraTaxAmount' => (float)$taxInfo['extraTaxAmount'],
+            'includedTaxAmount' => (float)$taxInfo['includedTaxAmount'],
+            'taxableTotal' => (float)$taxInfo['taxableTotal'],
             'totalAmount' => (float)$order->total_amount,
             'paymentMethod' => $order->payment_method,
             'paymentStatus' => $order->payment_status,
@@ -50,6 +63,9 @@ class OrderController extends Controller
                     'image' => $item->image,
                     'size' => $item->size,
                     'color' => $item->color,
+                    'hsnCode' => $item->hsn_code ?: ($item->product?->hsn_code ?: '6204'),
+                    'gstRate' => (float)($item->gst_rate ?? $item->product?->gst_rate ?? 5.0),
+                    'taxIncluded' => (bool)($item->tax_included ?? $item->product?->tax_included ?? true),
                     'quantity' => (int)$item->quantity,
                     'unitPrice' => (float)$item->unit_price,
                     'totalPrice' => (float)$item->total_price
@@ -118,8 +134,10 @@ class OrderController extends Controller
         }
 
         $subtotal = 0;
+        $taxLines = [];
         foreach ($rawItems as $idx => $item) {
             $prodId = $item['productId'] ?? null;
+            $prod = $prodId ? Product::find($prodId) : null;
             $size = $item['size'] ?? 'M';
             $color = $item['color'] ?? 'Standard';
             $qty = max(1, (int)($item['quantity'] ?? 1));
@@ -134,12 +152,24 @@ class OrderController extends Controller
                 if ($variant && $variant->price > 0) {
                     $unitPrice = (float)$variant->price;
                 } elseif ($unitPrice === null) {
-                    $prod = Product::find($prodId);
                     $unitPrice = $prod ? (float)$prod->selling_price : 0;
                 }
             }
-            $rawItems[$idx]['_resolvedPrice'] = (float)($unitPrice ?? 0);
-            $subtotal += $rawItems[$idx]['_resolvedPrice'] * $qty;
+            $resolvedPrice = (float)($unitPrice ?? 0);
+            $lineTotal = $resolvedPrice * $qty;
+
+            $rawItems[$idx]['_prod'] = $prod;
+            $rawItems[$idx]['_resolvedPrice'] = $resolvedPrice;
+            $rawItems[$idx]['_hsnCode'] = $prod?->hsn_code ?: '6204';
+            $rawItems[$idx]['_gstRate'] = $prod && $prod->gst_rate !== null ? (float)$prod->gst_rate : 5.0;
+            $rawItems[$idx]['_taxIncluded'] = $prod && $prod->tax_included !== null ? (bool)$prod->tax_included : true;
+
+            $taxLines[] = [
+                'lineTotal' => $lineTotal,
+                'gstRate' => $rawItems[$idx]['_gstRate'],
+                'taxIncluded' => $rawItems[$idx]['_taxIncluded'],
+            ];
+            $subtotal += $lineTotal;
         }
 
         $discount = 0;
@@ -162,8 +192,10 @@ class OrderController extends Controller
         $freeThreshold = (float)Setting::get('freeShippingThreshold', 999);
         $defaultShipping = (float)Setting::get('defaultShippingFee', 150);
         $shippingFee = ($subtotal >= $freeThreshold) ? 0 : $defaultShipping;
-        $tax = round(($subtotal - $discount) * 0.05, 2);
-        $total = max(0, round($subtotal - $discount + $shippingFee + $tax, 2));
+
+        $taxInfo = TaxCalculator::calculateLines($taxLines, (float)$discount);
+        $tax = $taxInfo['totalTaxAmount'];
+        $total = max(0, round($subtotal - $discount + $shippingFee + $taxInfo['extraTaxAmount'], 2));
 
         $orderNumber = 'RV-' . date('Ymd') . '-' . strtoupper(Str::random(4));
 
@@ -197,7 +229,7 @@ class OrderController extends Controller
 
         foreach ($rawItems as $item) {
             $prodId = $item['productId'] ?? null;
-            $prod = $prodId ? Product::find($prodId) : null;
+            $prod = $item['_prod'] ?? ($prodId ? Product::find($prodId) : null);
             $size = $item['size'] ?? 'M';
             $color = $item['color'] ?? 'Standard';
             $unitPrice = $item['_resolvedPrice'] ?? $item['unitPrice'] ?? $item['price'] ?? ($prod ? $prod->selling_price : 0);
@@ -211,6 +243,9 @@ class OrderController extends Controller
                 'image' => $item['image'] ?? ($prod && $prod->images()->first() ? $prod->images()->first()->url : ''),
                 'size' => $size,
                 'color' => $color,
+                'hsn_code' => $item['_hsnCode'] ?? ($prod?->hsn_code ?: '6204'),
+                'gst_rate' => $item['_gstRate'] ?? ($prod && $prod->gst_rate !== null ? (float)$prod->gst_rate : 5.0),
+                'tax_included' => $item['_taxIncluded'] ?? ($prod && $prod->tax_included !== null ? (bool)$prod->tax_included : true),
                 'quantity' => $qty,
                 'unit_price' => $unitPrice,
                 'total_price' => $unitPrice * $qty

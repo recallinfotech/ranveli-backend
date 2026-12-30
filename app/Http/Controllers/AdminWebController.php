@@ -102,6 +102,359 @@ class AdminWebController extends Controller
         return view('admin.products.create', compact('categories', 'subCategories', 'brands', 'collections'));
     }
 
+    public function bulkImportForm()
+    {
+        $categories = Category::orderBy('sort_order')->get();
+        return view('admin.products.bulk-import', compact('categories'));
+    }
+
+    public function downloadBulkTemplate()
+    {
+        $headers = [
+            'name', 'sku', 'category', 'subcategory', 'brand', 'mrp', 'selling_price',
+            'stock', 'tax_included', 'gst_rate', 'hsn_code', 'sizes', 'color', 'color_hex',
+            'thumbnail_url', 'gallery_urls', 'fabric', 'pattern', 'fit', 'occasion',
+            'description', 'is_featured', 'is_new_arrival', 'is_trending', 'is_bestseller', 'is_active'
+        ];
+
+        $sampleCat = Category::first()?->name ?? 'Kurtas';
+        $rows = [
+            [
+                'Sample Chanderi Festive Kurta', 'RV-BULK-001', $sampleCat, 'Straight Kurtas', 'RANVELI',
+                '4999', '3499', '25', '1', '5', '6204',
+                'S:3499:5|M:3499:10|L:3699:5|XL:3699:5', 'Emerald Green', '#046307',
+                'https://images.unsplash.com/photo-1610030469983-98e550d6193c?auto=format&fit=crop&w=800&q=80',
+                'https://images.unsplash.com/photo-1583391733956-3750e0ff4e8b?auto=format&fit=crop&w=800&q=80|https://images.unsplash.com/photo-1596783049514-41e974e79607?auto=format&fit=crop&w=800&q=80',
+                'Pure Chanderi Silk', 'Zari Work', 'Regular Fit', 'Festive',
+                'Elegant festive kurta with hand-finished details.', '1', '1', '0', '1', '1'
+            ],
+            [
+                'Sample Banarasi Suit Set (Tax Extra)', 'RV-BULK-002', $sampleCat, '', 'RANVELI',
+                '6999', '5499', '16', '0', '12', '6204',
+                'S,M,L,XL', 'Maroon', '#800020',
+                'https://images.unsplash.com/photo-1609357605129-26f69add5d6e?auto=format&fit=crop&w=800&q=80',
+                '',
+                'Banarasi Silk', 'Woven Brocade', 'Flared', 'Wedding',
+                'Rich Banarasi weave suit set. 12% GST extra at checkout.', '0', '1', '1', '0', '1'
+            ],
+        ];
+
+        $callback = function () use ($headers, $rows) {
+            $out = fopen('php://output', 'w');
+            // UTF-8 BOM for clean Excel opening
+            fwrite($out, "\xEF\xBB\xBF");
+            fputcsv($out, $headers);
+            foreach ($rows as $row) {
+                fputcsv($out, $row);
+            }
+            fclose($out);
+        };
+
+        return response()->streamDownload($callback, 'ranveli_products_template.csv', [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+        ]);
+    }
+
+    private function parseBoolValue($val, bool $default = false): bool
+    {
+        if ($val === null || trim((string)$val) === '') {
+            return $default;
+        }
+        $v = strtolower(trim((string)$val));
+        if (in_array($v, ['1', 'true', 'yes', 'y', 'included', 'incl', 'active'], true)) {
+            return true;
+        }
+        if (in_array($v, ['0', 'false', 'no', 'n', 'excluded', 'excl', 'inactive'], true)) {
+            return false;
+        }
+        return $default;
+    }
+
+    private function generateUniqueProductSlug(string $name, ?int $ignoreProductId = null): string
+    {
+        $base = Str::slug($name) ?: 'product-' . strtolower(Str::random(5));
+        $slug = $base;
+        $counter = 1;
+        while (
+            Product::where('slug', $slug)
+                ->when($ignoreProductId, fn($q) => $q->where('id', '!=', $ignoreProductId))
+                ->exists()
+        ) {
+            $slug = $base . '-' . (++$counter);
+        }
+        return $slug;
+    }
+
+    public function processBulkImport(Request $request)
+    {
+        $request->validate([
+            'csv_file' => 'required|file|mimes:csv,txt|max:10240',
+        ]);
+
+        $file = $request->file('csv_file');
+        $handle = fopen($file->getRealPath(), 'r');
+        if (!$handle) {
+            return back()->withErrors(['csv_file' => 'Unable to open uploaded CSV file.']);
+        }
+
+        $rawHeaders = fgetcsv($handle);
+        if (!$rawHeaders || empty($rawHeaders)) {
+            fclose($handle);
+            return back()->withErrors(['csv_file' => 'CSV file appears to be empty.']);
+        }
+
+        // Normalize headers and strip UTF-8 BOM
+        $headers = array_map(function ($h, $idx) {
+            $clean = (string)$h;
+            if ($idx === 0) {
+                $clean = preg_replace('/^\xEF\xBB\xBF/', '', $clean);
+            }
+            $clean = strtolower(trim($clean));
+            $clean = str_replace([' ', '-'], '_', $clean);
+            return $clean;
+        }, $rawHeaders, array_keys($rawHeaders));
+
+        $updateExisting = $request->has('update_existing');
+        $defaultGst = (float)Setting::get('gstRate', 5);
+        $created = 0;
+        $updated = 0;
+        $errors = [];
+        $rowNum = 1;
+
+        while (($row = fgetcsv($handle)) !== false) {
+            $rowNum++;
+            // Skip completely blank lines
+            if (count(array_filter($row, fn($c) => trim((string)$c) !== '')) === 0) {
+                continue;
+            }
+
+            $data = [];
+            foreach ($headers as $i => $key) {
+                if ($key !== '') {
+                    $data[$key] = isset($row[$i]) ? trim((string)$row[$i]) : '';
+                }
+            }
+
+            $name = $data['name'] ?? '';
+            $catInput = $data['category'] ?? '';
+            $mrpRaw = $data['mrp'] ?? '';
+            $sellingRaw = $data['selling_price'] ?? '';
+
+            if ($name === '' || $catInput === '' || !is_numeric($mrpRaw) || !is_numeric($sellingRaw)) {
+                $errors[] = "Row {$rowNum}: Missing required field (name, category, mrp, selling_price).";
+                continue;
+            }
+
+            $mrp = (float)$mrpRaw;
+            $selling = (float)$sellingRaw;
+            if ($mrp < 0 || $selling < 0) {
+                $errors[] = "Row {$rowNum}: Price values cannot be negative.";
+                continue;
+            }
+
+            try {
+                DB::transaction(function () use ($data, $name, $catInput, $mrp, $selling, $updateExisting, $defaultGst, &$created, &$updated, &$errors, $rowNum) {
+                    // Resolve or auto-create Category
+                    $catSlug = Str::slug($catInput);
+                    $category = Category::where('slug', $catSlug)
+                        ->orWhereRaw('LOWER(name) = ?', [strtolower($catInput)])
+                        ->first();
+                    if (!$category) {
+                        $category = Category::create([
+                            'name' => $catInput,
+                            'slug' => $catSlug ?: 'cat-' . strtolower(Str::random(4)),
+                            'is_active' => true,
+                            'sort_order' => (Category::max('sort_order') ?? 0) + 1,
+                        ]);
+                    }
+
+                    // Resolve optional Sub-Category
+                    $subCategoryId = null;
+                    $subInput = $data['subcategory'] ?? ($data['sub_category'] ?? '');
+                    if ($subInput !== '') {
+                        $subSlug = Str::slug($subInput);
+                        $subCat = SubCategory::where('category_id', $category->id)
+                            ->where(function ($q) use ($subSlug, $subInput) {
+                                $q->where('slug', $subSlug)->orWhereRaw('LOWER(name) = ?', [strtolower($subInput)]);
+                            })->first();
+                        if (!$subCat) {
+                            $subCat = SubCategory::create([
+                                'category_id' => $category->id,
+                                'name' => $subInput,
+                                'slug' => $subSlug ?: 'sub-' . strtolower(Str::random(4)),
+                                'is_active' => true,
+                                'sort_order' => (SubCategory::max('sort_order') ?? 0) + 1,
+                            ]);
+                        }
+                        $subCategoryId = $subCat->id;
+                    }
+
+                    // Resolve optional Brand
+                    $brandId = null;
+                    $brandInput = $data['brand'] ?? '';
+                    if ($brandInput !== '') {
+                        $brandSlug = Str::slug($brandInput);
+                        $brand = Brand::where('slug', $brandSlug)
+                            ->orWhereRaw('LOWER(name) = ?', [strtolower($brandInput)])
+                            ->first();
+                        if (!$brand) {
+                            $brand = Brand::create([
+                                'name' => $brandInput,
+                                'slug' => $brandSlug ?: 'brand-' . strtolower(Str::random(4)),
+                                'is_active' => true,
+                                'sort_order' => (Brand::max('sort_order') ?? 0) + 1,
+                            ]);
+                        }
+                        $brandId = $brand->id;
+                    }
+
+                    $sku = trim((string)($data['sku'] ?? ''));
+                    $existingProduct = $sku !== '' ? Product::where('sku', $sku)->first() : null;
+
+                    if ($existingProduct && !$updateExisting) {
+                        $errors[] = "Row {$rowNum}: SKU '{$sku}' already exists (skipped).";
+                        return;
+                    }
+
+                    $stock = isset($data['stock']) && is_numeric($data['stock']) ? max(0, (int)$data['stock']) : 10;
+                    $taxIncluded = $this->parseBoolValue($data['tax_included'] ?? '1', true);
+                    $gstRate = isset($data['gst_rate']) && is_numeric($data['gst_rate']) ? (float)$data['gst_rate'] : $defaultGst;
+                    $hsnCode = !empty($data['hsn_code']) ? $data['hsn_code'] : '6204';
+                    $discount = $mrp > 0 ? max(0, (int)round((($mrp - $selling) / $mrp) * 100)) : 0;
+
+                    $attrs = [
+                        'name' => $name,
+                        'category_id' => $category->id,
+                        'sub_category_id' => $subCategoryId,
+                        'brand_id' => $brandId,
+                        'mrp' => $mrp,
+                        'selling_price' => $selling,
+                        'discount' => $discount,
+                        'stock' => $stock,
+                        'gst_rate' => $gstRate,
+                        'hsn_code' => $hsnCode,
+                        'tax_included' => $taxIncluded,
+                        'fabric' => !empty($data['fabric']) ? $data['fabric'] : 'Pure Chanderi Silk',
+                        'pattern' => !empty($data['pattern']) ? $data['pattern'] : 'Handcrafted Weave',
+                        'fit' => !empty($data['fit']) ? $data['fit'] : 'Regular Fit',
+                        'occasion' => !empty($data['occasion']) ? $data['occasion'] : 'Festive',
+                        'description' => $data['description'] ?? '',
+                        'is_featured' => $this->parseBoolValue($data['is_featured'] ?? '0', false),
+                        'is_new_arrival' => $this->parseBoolValue($data['is_new_arrival'] ?? '1', true),
+                        'is_trending' => $this->parseBoolValue($data['is_trending'] ?? '0', false),
+                        'is_bestseller' => $this->parseBoolValue($data['is_bestseller'] ?? '0', false),
+                        'is_active' => $this->parseBoolValue($data['is_active'] ?? '1', true),
+                    ];
+
+                    if ($existingProduct) {
+                        $existingProduct->update($attrs);
+                        $product = $existingProduct;
+                        $updated++;
+                    } else {
+                        $attrs['sku'] = $sku !== '' ? $sku : ('RV-' . strtoupper(Str::random(6)));
+                        $attrs['slug'] = $this->generateUniqueProductSlug($name);
+                        $product = Product::create($attrs);
+                        $created++;
+                    }
+
+                    // Thumbnail & Gallery Images
+                    $thumbUrl = trim((string)($data['thumbnail_url'] ?? ($data['image_url'] ?? '')));
+                    if ($thumbUrl !== '') {
+                        $primaryImg = $product->images()->where('is_primary', true)->first();
+                        if ($primaryImg) {
+                            $primaryImg->update(['url' => $thumbUrl, 'sort_order' => 0]);
+                        } else {
+                            ProductImage::create([
+                                'product_id' => $product->id,
+                                'url' => $thumbUrl,
+                                'is_primary' => true,
+                                'is_hover' => false,
+                                'sort_order' => 0,
+                            ]);
+                        }
+                    }
+
+                    $galleryRaw = trim((string)($data['gallery_urls'] ?? ''));
+                    if ($galleryRaw !== '') {
+                        $galleryList = array_values(array_filter(array_map('trim', preg_split('/[|,]+/', $galleryRaw))));
+                        if (!empty($galleryList)) {
+                            $maxOrder = (int)($product->images()->max('sort_order') ?? 0);
+                            $hasHover = $product->images()->where('is_hover', true)->exists();
+                            foreach ($galleryList as $idx => $gUrl) {
+                                if (!$product->images()->where('url', $gUrl)->exists()) {
+                                    $maxOrder++;
+                                    ProductImage::create([
+                                        'product_id' => $product->id,
+                                        'url' => $gUrl,
+                                        'is_primary' => false,
+                                        'is_hover' => (!$hasHover && $idx === 0),
+                                        'sort_order' => $maxOrder,
+                                    ]);
+                                }
+                            }
+                        }
+                    }
+
+                    // Variants (supports "S,M,L,XL" OR "S:3499:5|M:3599:10")
+                    $sizesRaw = trim((string)($data['sizes'] ?? ''));
+                    $colorName = trim((string)($data['color'] ?? 'Standard')) ?: 'Standard';
+                    $colorHex = trim((string)($data['color_hex'] ?? '#800020')) ?: '#800020';
+
+                    if ($sizesRaw !== '') {
+                        $tokens = array_values(array_filter(array_map('trim', preg_split('/[|,]+/', $sizesRaw))));
+                        if (!empty($tokens)) {
+                            $product->variants()->delete();
+                            $totalVarStock = 0;
+                            $perSizeStock = max(1, (int)round($stock / count($tokens)));
+                            foreach ($tokens as $tok) {
+                                $parts = explode(':', $tok);
+                                $vSize = trim($parts[0]);
+                                if ($vSize === '') continue;
+                                $vPrice = (isset($parts[1]) && is_numeric($parts[1])) ? (float)$parts[1] : $selling;
+                                $vStock = (isset($parts[2]) && is_numeric($parts[2])) ? max(0, (int)$parts[2]) : $perSizeStock;
+                                $totalVarStock += $vStock;
+                                ProductVariant::create([
+                                    'product_id' => $product->id,
+                                    'sku' => $this->generateUniqueVariantSku($product, $vSize, $colorName),
+                                    'size' => $vSize,
+                                    'color' => $colorName,
+                                    'color_hex' => $colorHex,
+                                    'price' => $vPrice,
+                                    'stock' => $vStock,
+                                ]);
+                            }
+                            $product->update(['stock' => $totalVarStock]);
+                        }
+                    } elseif ($product->variants()->count() === 0) {
+                        foreach (['S', 'M', 'L', 'XL'] as $sz) {
+                            ProductVariant::create([
+                                'product_id' => $product->id,
+                                'sku' => $this->generateUniqueVariantSku($product, $sz, $colorName),
+                                'size' => $sz,
+                                'color' => $colorName,
+                                'color_hex' => $colorHex,
+                                'price' => $selling,
+                                'stock' => (int)max(0, round($stock / 4)),
+                            ]);
+                        }
+                    }
+                });
+            } catch (\Throwable $e) {
+                $errors[] = "Row {$rowNum}: " . $e->getMessage();
+            }
+        }
+
+        fclose($handle);
+
+        return redirect()->route('admin.products.bulkImport')
+            ->with('success', "Bulk import finished: {$created} created, {$updated} updated.")
+            ->with('import_report', [
+                'created' => $created,
+                'updated' => $updated,
+                'errors' => $errors,
+            ]);
+    }
+
     private function saveProductImageFile($file, string $prefix = 'prod'): string
     {
         $destDir = public_path('uploads/products');
@@ -149,6 +502,9 @@ class AdminWebController extends Controller
             'fabric' => 'nullable|string',
             'pattern' => 'nullable|string',
             'description' => 'nullable|string',
+            'gst_rate' => 'nullable|numeric|min:0|max:28',
+            'hsn_code' => 'nullable|string|max:20',
+            'tax_included' => 'nullable|in:0,1',
             'image_file' => 'nullable|image|max:5120',
             'image_url' => 'nullable|string',
             'gallery_files' => 'nullable|array',
@@ -174,6 +530,9 @@ class AdminWebController extends Controller
             'fabric' => $validated['fabric'] ?? 'Pure Chanderi Silk',
             'pattern' => $validated['pattern'] ?? 'Handcrafted Weave',
             'description' => $validated['description'] ?? '',
+            'gst_rate' => isset($validated['gst_rate']) ? (float)$validated['gst_rate'] : (float)Setting::get('gstRate', 5),
+            'hsn_code' => !empty($validated['hsn_code']) ? trim($validated['hsn_code']) : '6204',
+            'tax_included' => ($request->input('tax_included', '1') == '1'),
             'is_new_arrival' => $request->has('is_new_arrival'),
             'is_trending' => $request->has('is_trending'),
             'is_bestseller' => $request->has('is_bestseller'),
@@ -246,6 +605,9 @@ class AdminWebController extends Controller
             'fabric' => 'nullable|string',
             'pattern' => 'nullable|string',
             'description' => 'nullable|string',
+            'gst_rate' => 'nullable|numeric|min:0|max:28',
+            'hsn_code' => 'nullable|string|max:20',
+            'tax_included' => 'nullable|in:0,1',
             'image_file' => 'nullable|image|max:5120',
             'image_url' => 'nullable|string',
             'gallery_files' => 'nullable|array',
@@ -268,6 +630,9 @@ class AdminWebController extends Controller
             'fabric' => $validated['fabric'] ?? $product->fabric,
             'pattern' => $validated['pattern'] ?? $product->pattern,
             'description' => $validated['description'] ?? $product->description,
+            'gst_rate' => isset($validated['gst_rate']) ? (float)$validated['gst_rate'] : ($product->gst_rate ?? 5),
+            'hsn_code' => array_key_exists('hsn_code', $validated) && !empty($validated['hsn_code']) ? trim($validated['hsn_code']) : ($product->hsn_code ?: '6204'),
+            'tax_included' => ($request->input('tax_included', '1') == '1'),
             'is_new_arrival' => $request->has('is_new_arrival'),
             'is_trending' => $request->has('is_trending'),
             'is_bestseller' => $request->has('is_bestseller'),
@@ -1113,8 +1478,9 @@ class AdminWebController extends Controller
 
     public function printInvoice($id)
     {
-        $order = Order::with('items')->findOrFail($id);
-        return view('admin.orders.invoice', compact('order'));
+        $order = Order::with('items.product')->findOrFail($id);
+        $settings = Setting::all()->pluck('value', 'key')->toArray();
+        return view('admin.orders.invoice', compact('order', 'settings'));
     }
 
     public function updateOrderStatus(Request $request, $id)
@@ -1264,7 +1630,11 @@ class AdminWebController extends Controller
             'supportPhone',
             'whatsappNumber',
             'companyAddress',
+            'companyName',
             'gstNumber',
+            'gstState',
+            'gstStateCode',
+            'gstRate',
             'instagramUrl',
             'facebookUrl',
             'pinterestUrl',

@@ -58,11 +58,11 @@
                         </div>
                     @endif
                     <div class="flex justify-between text-stone-500">
-                        <span>White-Glove Shipping</span>
-                        <span>{{ $order->shipping_fee > 0 ? '₹' . number_format($order->shipping_fee, 2) : 'Complimentary' }}</span>
+                        <span>Shipping</span>
+                        <span>{{ $order->shipping_fee > 0 ? '₹' . number_format($order->shipping_fee, 2) : 'Free' }}</span>
                     </div>
                     <div class="flex justify-between text-stone-500">
-                        <span>GST (5%)</span>
+                        <span>GST Amount</span>
                         <span>₹{{ number_format($order->tax_amount, 2) }}</span>
                     </div>
                     <div class="flex justify-between text-base font-bold text-stone-900 pt-2 border-t border-stone-200 font-serif">

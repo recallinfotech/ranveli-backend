@@ -9,6 +9,7 @@ use App\Models\CartItem;
 use App\Models\Product;
 use App\Models\Coupon;
 use App\Models\Setting;
+use App\Services\TaxCalculator;
 
 class CartController extends Controller
 {
@@ -73,8 +74,21 @@ class CartController extends Controller
         $freeThreshold = (float)Setting::get('freeShippingThreshold', 999);
         $defaultShipping = (float)Setting::get('defaultShippingFee', 150);
         $shippingFee = ($subtotal >= $freeThreshold || $subtotal == 0) ? 0 : $defaultShipping;
-        $tax = round(($subtotal - $discount) * 0.05, 2);
-        $total = max(0, round($subtotal - $discount + $shippingFee + $tax, 2));
+
+        $taxLines = $cart->items->map(function ($item) {
+            $prod = $item->product;
+            return [
+                'lineTotal' => (float)$item->total_price,
+                'gstRate' => $prod && $prod->gst_rate !== null ? (float)$prod->gst_rate : 5.0,
+                'taxIncluded' => $prod && $prod->tax_included !== null ? (bool)$prod->tax_included : true,
+            ];
+        })->toArray();
+
+        $taxInfo = TaxCalculator::calculateLines($taxLines, (float)$discount);
+        $extraTax = $taxInfo['extraTaxAmount'];
+        $includedTax = $taxInfo['includedTaxAmount'];
+        $tax = $taxInfo['totalTaxAmount'];
+        $total = max(0, round($subtotal - $discount + $shippingFee + $extraTax, 2));
 
         return [
             'id' => (string)$cart->id,
@@ -88,6 +102,9 @@ class CartController extends Controller
             'shippingFee' => (float)$shippingFee,
             'tax' => (float)$tax,
             'taxAmount' => (float)$tax,
+            'extraTaxAmount' => (float)$extraTax,
+            'includedTaxAmount' => (float)$includedTax,
+            'taxableTotal' => (float)$taxInfo['taxableTotal'],
             'total' => (float)$total
         ];
     }

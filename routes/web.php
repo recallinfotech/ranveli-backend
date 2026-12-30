@@ -36,6 +36,9 @@ Route::prefix('admin')->name('admin.')->group(function () {
         // Products CRUD & Feature Toggle
         Route::get('/products', [AdminWebController::class, 'products'])->name('products');
         Route::get('/products/create', [AdminWebController::class, 'createProduct'])->name('products.create');
+        Route::get('/products/bulk-import', [AdminWebController::class, 'bulkImportForm'])->name('products.bulkImport');
+        Route::get('/products/bulk-template', [AdminWebController::class, 'downloadBulkTemplate'])->name('products.bulkTemplate');
+        Route::post('/products/bulk-import', [AdminWebController::class, 'processBulkImport'])->name('products.bulkImport.process');
         Route::post('/products', [AdminWebController::class, 'storeProduct'])->name('products.store');
         Route::get('/products/{id}/edit', [AdminWebController::class, 'editProduct'])->name('products.edit');
         Route::put('/products/{id}', [AdminWebController::class, 'updateProduct'])->name('products.update');

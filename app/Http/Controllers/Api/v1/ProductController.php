@@ -84,7 +84,13 @@ class ProductController extends Controller
         }
 
         $colors = collect($variants)
-            ->groupBy(fn($v) => strtolower(trim($v['color'])) . '|' . strtolower(trim($v['colorHex'])))
+            ->groupBy(function ($v) {
+                $name = strtolower(trim($v['color']));
+                if (in_array($name, ['', 'royal classic', 'standard'], true)) {
+                    return $name . '|' . strtolower(trim($v['colorHex']));
+                }
+                return $name;
+            })
             ->map(function ($group) use ($images) {
                 $first = $group->first();
                 $withImg = $group->first(fn($item) => !empty($item['image']));
@@ -145,7 +151,10 @@ class ProductController extends Controller
             'isTrending' => (bool)$product->is_trending,
             'isBestseller' => (bool)$product->is_bestseller,
             'isFeatured' => (bool)$product->is_featured,
-            'stock' => (int)$product->stock
+            'stock' => (int)$product->stock,
+            'hsnCode' => $product->hsn_code ?: '6204',
+            'gstRate' => $product->gst_rate !== null ? (float)$product->gst_rate : 5.0,
+            'taxIncluded' => $product->tax_included !== null ? (bool)$product->tax_included : true
         ];
     }
 
@@ -288,6 +297,9 @@ class ProductController extends Controller
                     'whatsappNumber' => Setting::get('whatsappNumber', '+91 98765 43210'),
                     'companyAddress' => Setting::get('companyAddress', 'Floor No.: GROUND FLOOR Building No./Flat No.: KH NO 1624 Road/Street: R. K PURAM Nearby Landmark: NEAR SHANAI FARM HOUSE Locality/Sub Locality: Govindpuram City/Town/Village: Ghaziabad District: Ghaziabad State: Uttar Pradesh PIN Code: 201013'),
                     'gstNumber' => Setting::get('gstNumber', '09AAQCR3415B1ZG'),
+                    'gstState' => Setting::get('gstState', 'Uttar Pradesh'),
+                    'gstStateCode' => Setting::get('gstStateCode', '09'),
+                    'gstRate' => (float)Setting::get('gstRate', 5),
                     'instagramUrl' => Setting::get('instagramUrl', 'https://instagram.com/ranveli.in'),
                     'facebookUrl' => Setting::get('facebookUrl', 'https://facebook.com/ranveli.in'),
                     'pinterestUrl' => Setting::get('pinterestUrl', 'https://pinterest.com/ranveli'),

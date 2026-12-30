@@ -259,18 +259,25 @@
         </div>
 
         <!-- Supplier & Buyer Grid -->
+        @php
+            $sellerCompany = $settings['companyName'] ?? 'RANVELI CREATIONS PRIVATE LIMITED';
+            $sellerBrand = $settings['brandName'] ?? 'RANVELI';
+            $sellerGstin = $settings['gstNumber'] ?? '09AAQCR3415B1ZG';
+            $sellerState = $settings['gstState'] ?? 'Uttar Pradesh';
+            $sellerStateCode = $settings['gstStateCode'] ?? substr($sellerGstin, 0, 2);
+            $sellerAddress = $settings['companyAddress'] ?? 'Ghaziabad, Uttar Pradesh - 201013';
+            $sellerEmail = $settings['supportEmail'] ?? 'recallinfotech@gmail.com';
+        @endphp
         <div class="grid-2">
             <!-- Supplier / Sold By -->
             <div>
                 <div class="section-label">Sold By / Seller Details</div>
-                <div class="company-name">RANVELI CREATIONS PRIVATE LIMITED</div>
-                <div>GSTIN: <span class="gst-pill">09AAQCR3415B1ZG</span></div>
+                <div class="company-name">{{ $sellerCompany }}</div>
+                <div>GSTIN: <span class="gst-pill">{{ $sellerGstin }}</span></div>
                 <div class="address-text" style="margin-top: 4px;">
-                    Floor No.: GROUND FLOOR Building No./Flat No.: KH NO 1624<br>
-                    Road/Street: R. K PURAM, Nearby Landmark: NEAR SHANAI FARM HOUSE<br>
-                    Locality: Govindpuram, City: Ghaziabad, PIN: 201013<br>
-                    State: Uttar Pradesh (State Code: 09)<br>
-                    Email: recallinfotech@gmail.com
+                    {{ $sellerAddress }}<br>
+                    State: {{ $sellerState }} (State Code: {{ $sellerStateCode }})<br>
+                    Email: {{ $sellerEmail }}
                 </div>
             </div>
 
@@ -325,11 +332,9 @@
             <tbody>
                 @foreach($order->items as $idx => $item)
                     @php
-                        // 5% GST inclusive breakdown
-                        $hsn = '6204'; // Apparel & ethnic couture
-                        $itemTotal = (float)$item->total_price;
-                        $taxable = round($itemTotal / 1.05, 2);
-                        $tax = round($itemTotal - $taxable, 2);
+                        $hsn = $item->hsn_code ?: ($item->product?->hsn_code ?: '6204');
+                        $rate = (float)($item->gst_rate ?? $item->product?->gst_rate ?? 5);
+                        $incl = (bool)($item->tax_included ?? $item->product?->tax_included ?? true);
                     @endphp
                     <tr>
                         <td class="text-center">{{ $idx + 1 }}</td>
@@ -340,7 +345,10 @@
                         <td class="text-center" style="font-family: monospace;">{{ $hsn }}</td>
                         <td class="text-center">{{ $item->quantity }}</td>
                         <td class="text-right">{{ number_format($item->unit_price, 2) }}</td>
-                        <td class="text-right" style="font-size: 10px; color: #555;">5%</td>
+                        <td class="text-right" style="font-size: 10px; color: #555;">
+                            {{ $rate }}%
+                            <div style="font-size: 9px; color: #888;">({{ $incl ? 'Incl.' : 'Excl.' }})</div>
+                        </td>
                         <td class="text-right" style="font-weight: 600;">{{ number_format($item->total_price, 2) }}</td>
                     </tr>
                 @endforeach
@@ -351,9 +359,9 @@
         <div class="summary-container">
             <div class="words-box">
                 <strong>Tax & Delivery Summary:</strong>
-                <div>This is a computer-generated tax invoice for apparel and textiles supplied under GST composition/regular scheme. Applicable GST (5%) is accounted for.</div>
+                <div>This is a computer-generated GST Tax Invoice under GSTIN <strong>{{ $sellerGstin }}</strong>. Item-level GST rates and inclusive/exclusive tax adjustments are reflected in the total below.</div>
                 <div style="margin-top: 6px; font-weight: 600; color: #3f0001;">
-                    Place of Supply: {{ $order->shipping_address['state'] ?? 'Uttar Pradesh' }}
+                    Place of Supply: {{ $order->shipping_address['state'] ?? $sellerState }}
                 </div>
             </div>
 
@@ -373,23 +381,24 @@
                     <td>{{ $order->shipping_fee > 0 ? '₹' . number_format($order->shipping_fee, 2) : 'Free' }}</td>
                 </tr>
                 @php
-                    $isSameState = strtolower($order->shipping_address['state'] ?? 'uttar pradesh') === 'uttar pradesh' || empty($order->shipping_address['state']);
+                    $buyerState = trim(strtolower($order->shipping_address['state'] ?? ''));
+                    $isSameState = empty($buyerState) || $buyerState === strtolower($sellerState);
                     $cgst = $isSameState ? round($order->tax_amount / 2, 2) : 0;
                     $sgst = $isSameState ? round($order->tax_amount / 2, 2) : 0;
                     $igst = !$isSameState ? round($order->tax_amount, 2) : 0;
                 @endphp
                 @if($isSameState)
                 <tr>
-                    <td>CGST (2.5%):</td>
+                    <td>CGST:</td>
                     <td>₹{{ number_format($cgst, 2) }}</td>
                 </tr>
                 <tr>
-                    <td>SGST (2.5%):</td>
+                    <td>SGST:</td>
                     <td>₹{{ number_format($sgst, 2) }}</td>
                 </tr>
                 @else
                 <tr>
-                    <td>IGST (5%):</td>
+                    <td>IGST:</td>
                     <td>₹{{ number_format($igst, 2) }}</td>
                 </tr>
                 @endif

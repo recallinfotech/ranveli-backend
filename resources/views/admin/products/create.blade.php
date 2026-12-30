@@ -104,6 +104,8 @@
                        class="w-full bg-[#FAF7F2] border border-stone-300 rounded-lg px-4 py-2.5 text-sm focus:outline-none focus:border-[#3f0001]">
             </div>
 
+            @include('admin.products._tax_fields')
+
             <!-- Product Media: Separate Thumbnail & Multiple Gallery Images -->
             <div class="md:col-span-2 pt-2 border-t border-stone-200 space-y-5">
                 <div>

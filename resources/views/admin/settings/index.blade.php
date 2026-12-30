@@ -127,11 +127,43 @@
                            class="w-full bg-[#FAF7F2] border border-stone-300 rounded-lg px-3 py-2 text-xs focus:outline-none focus:border-[#3f0001]">
                 </div>
 
+                <!-- Legal Company Name -->
+                <div>
+                    <label class="block text-xs uppercase font-semibold tracking-wider text-stone-700 mb-1">Registered Company Name</label>
+                    <input type="text" name="companyName" value="{{ old('companyName', $settings['companyName'] ?? 'RANVELI CREATIONS PRIVATE LIMITED') }}"
+                           class="w-full bg-[#FAF7F2] border border-stone-300 rounded-lg px-3 py-2 text-xs focus:outline-none focus:border-[#3f0001]">
+                </div>
+
                 <!-- GST Number -->
                 <div>
-                    <label class="block text-xs uppercase font-semibold tracking-wider text-stone-700 mb-1">GSTIN / Tax Registration</label>
-                    <input type="text" name="gstNumber" value="{{ old('gstNumber', $settings['gstNumber'] ?? '07AAAAA0000A1Z5') }}"
+                    <label class="block text-xs uppercase font-semibold tracking-wider text-stone-700 mb-1">GSTIN / Tax Registration Number</label>
+                    <input type="text" name="gstNumber" maxlength="15" value="{{ old('gstNumber', $settings['gstNumber'] ?? '09AAQCR3415B1ZG') }}"
+                           placeholder="e.g. 09AAQCR3415B1ZG"
                            class="w-full bg-[#FAF7F2] border border-stone-300 rounded-lg px-3 py-2 text-xs font-mono uppercase focus:outline-none focus:border-[#3f0001]">
+                </div>
+
+                <!-- Seller GST State & Code -->
+                <div>
+                    <label class="block text-xs uppercase font-semibold tracking-wider text-stone-700 mb-1">Seller Registered State (for CGST/SGST vs IGST)</label>
+                    <div class="grid grid-cols-3 gap-2">
+                        <input type="text" name="gstState" value="{{ old('gstState', $settings['gstState'] ?? 'Uttar Pradesh') }}"
+                               placeholder="Uttar Pradesh"
+                               class="col-span-2 bg-[#FAF7F2] border border-stone-300 rounded-lg px-3 py-2 text-xs focus:outline-none focus:border-[#3f0001]">
+                        <input type="text" name="gstStateCode" maxlength="2" value="{{ old('gstStateCode', $settings['gstStateCode'] ?? '09') }}"
+                               placeholder="09"
+                               class="bg-[#FAF7F2] border border-stone-300 rounded-lg px-3 py-2 text-xs font-mono text-center focus:outline-none focus:border-[#3f0001]">
+                    </div>
+                </div>
+
+                <!-- Default GST Rate -->
+                <div>
+                    <label class="block text-xs uppercase font-semibold tracking-wider text-stone-700 mb-1">Default GST Rate (%) for New Products</label>
+                    <select name="gstRate" class="w-full bg-[#FAF7F2] border border-stone-300 rounded-lg px-3 py-2 text-xs focus:outline-none focus:border-[#3f0001]">
+                        @php $curGst = (float) old('gstRate', $settings['gstRate'] ?? 5); @endphp
+                        @foreach([0 => '0% (Exempt)', 3 => '3%', 5 => '5%', 12 => '12%', 18 => '18%', 28 => '28%'] as $r => $lbl)
+                            <option value="{{ $r }}" {{ abs($curGst - $r) < 0.01 ? 'selected' : '' }}>{{ $lbl }}</option>
+                        @endforeach
+                    </select>
                 </div>
 
                 <!-- Company Address -->

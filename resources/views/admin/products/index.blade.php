@@ -7,12 +7,18 @@
 <div class="space-y-6">
 
     <!-- Header Actions -->
-    <div class="flex items-center justify-between">
-        <p class="text-sm text-stone-600">Showing all luxury garments, sarees, and ensembles currently curated.</p>
-        <a href="{{ route('admin.products.create') }}" class="bg-[#3f0001] text-[#E8D5B5] px-4 py-2.5 rounded-lg text-xs font-semibold uppercase tracking-wider hover:bg-[#2a0001] transition shadow flex items-center gap-2">
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
-            Add New Product
-        </a>
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <p class="text-sm text-stone-600">Showing all products, pricing, GST rules, variants, and stock.</p>
+        <div class="flex flex-wrap items-center gap-2.5">
+            <a href="{{ route('admin.products.bulkImport') }}" class="bg-white border border-[#E8D5B5] text-[#3f0001] px-4 py-2.5 rounded-lg text-xs font-semibold uppercase tracking-wider hover:bg-[#FAF7F2] transition shadow-xs flex items-center gap-2">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>
+                Bulk Import (CSV)
+            </a>
+            <a href="{{ route('admin.products.create') }}" class="bg-[#3f0001] text-[#E8D5B5] px-4 py-2.5 rounded-lg text-xs font-semibold uppercase tracking-wider hover:bg-[#2a0001] transition shadow flex items-center gap-2">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
+                Add New Product
+            </a>
+        </div>
     </div>
 
     <!-- Product Table -->
@@ -88,6 +94,9 @@
                                 @if($product->mrp > $product->selling_price)
                                     <p class="text-xs text-stone-400 line-through">₹{{ number_format($product->mrp, 2) }}</p>
                                 @endif
+                                <span class="inline-block mt-1 text-[10px] font-semibold px-1.5 py-0.5 rounded {{ ($product->tax_included ?? true) ? 'bg-stone-100 text-stone-600' : 'bg-amber-50 text-amber-800 border border-amber-200' }}">
+                                    GST {{ (float)($product->gst_rate ?? 5) }}% ({{ ($product->tax_included ?? true) ? 'Incl.' : 'Excl.' }})
+                                </span>
                             </td>
 
                             <!-- Stock -->

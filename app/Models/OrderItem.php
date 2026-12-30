@@ -17,6 +17,9 @@ class OrderItem extends Model
         'image',
         'size',
         'color',
+        'hsn_code',
+        'gst_rate',
+        'tax_included',
         'quantity',
         'unit_price',
         'total_price'
@@ -24,6 +27,8 @@ class OrderItem extends Model
 
     protected $casts = [
         'quantity' => 'integer',
+        'gst_rate' => 'float',
+        'tax_included' => 'boolean',
         'unit_price' => 'float',
         'total_price' => 'float'
     ];
