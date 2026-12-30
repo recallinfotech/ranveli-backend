@@ -316,57 +316,264 @@ class ProductController extends Controller
         ]);
     }
 
+    private static function parseCsvParam(?string $value): array
+    {
+        if (!$value) {
+            return [];
+        }
+        return array_values(array_filter(array_map('trim', explode(',', $value)), fn($v) => $v !== ''));
+    }
+
+    private static function applyLikeAttributeFilter($query, string $column, array $values): void
+    {
+        if (empty($values)) {
+            return;
+        }
+        $query->where(function ($outer) use ($column, $values) {
+            foreach ($values as $val) {
+                // Split slash-separated labels like "Wedding / Bridal" or "Kalidar / Anarkali"
+                $tokens = array_values(array_filter(array_map('trim', explode('/', $val)), fn($t) => $t !== ''));
+                if (count($tokens) > 1) {
+                    foreach ($tokens as $tok) {
+                        $outer->orWhereRaw("LOWER(COALESCE({$column}, '')) LIKE ?", ['%' . strtolower($tok) . '%']);
+                    }
+                } else {
+                    $outer->orWhereRaw("LOWER(COALESCE({$column}, '')) LIKE ?", ['%' . strtolower($val) . '%']);
+                }
+            }
+        });
+    }
+
+    private static function buildFacets($baseQuery): array
+    {
+        $products = (clone $baseQuery)->with('variants')->get();
+
+        $sizeOrder = ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', 'Free Size'];
+        $sizesMap = [];
+        $colorsMap = [];
+        $fabrics = [];
+        $occasions = [];
+        $patterns = [];
+        $fits = [];
+        $minPrice = null;
+        $maxPrice = null;
+
+        foreach ($products as $p) {
+            $price = (float)$p->selling_price;
+            $minPrice = $minPrice === null ? $price : min($minPrice, $price);
+            $maxPrice = $maxPrice === null ? $price : max($maxPrice, $price);
+
+            foreach (['fabric' => &$fabrics, 'occasion' => &$occasions, 'pattern' => &$patterns, 'fit' => &$fits] as $field => &$bucket) {
+                $val = trim((string)($p->$field ?? ''));
+                if ($val !== '') {
+                    $bucket[strtolower($val)] = $val;
+                }
+            }
+            unset($bucket);
+
+            if ($p->variants->isNotEmpty()) {
+                foreach ($p->variants as $v) {
+                    $vp = (float)$v->price;
+                    if ($vp > 0) {
+                        $minPrice = $minPrice === null ? $vp : min($minPrice, $vp);
+                        $maxPrice = $maxPrice === null ? $vp : max($maxPrice, $vp);
+                    }
+                    $sz = trim((string)$v->size);
+                    if ($sz !== '') {
+                        $sizesMap[strtolower($sz)] = $sz;
+                    }
+                    $col = trim((string)$v->color);
+                    $hex = trim((string)($v->color_hex ?: '#800020'));
+                    if ($col !== '') {
+                        $key = strtolower($col);
+                        if (in_array($key, ['royal classic', 'standard'], true)) {
+                            $key .= '|' . strtolower($hex);
+                        }
+                        if (!isset($colorsMap[$key])) {
+                            $colorsMap[$key] = ['name' => $col, 'hex' => $hex];
+                        }
+                    }
+                }
+            } else {
+                foreach (['S', 'M', 'L', 'XL'] as $defSize) {
+                    $sizesMap[strtolower($defSize)] = $defSize;
+                }
+            }
+        }
+
+        $sizes = array_values($sizesMap);
+        usort($sizes, function ($a, $b) use ($sizeOrder) {
+            $ia = array_search(strtoupper($a), array_map('strtoupper', $sizeOrder), true);
+            $ib = array_search(strtoupper($b), array_map('strtoupper', $sizeOrder), true);
+            if ($ia !== false && $ib !== false) {
+                return $ia <=> $ib;
+            }
+            if ($ia !== false) {
+                return -1;
+            }
+            if ($ib !== false) {
+                return 1;
+            }
+            return strnatcasecmp($a, $b);
+        });
+
+        return [
+            'sizes' => $sizes,
+            'colors' => array_values($colorsMap),
+            'fabrics' => array_values($fabrics),
+            'occasions' => array_values($occasions),
+            'patterns' => array_values($patterns),
+            'fits' => array_values($fits),
+            'minPrice' => $minPrice !== null ? (int)floor($minPrice / 100) * 100 : 0,
+            'maxPrice' => $maxPrice !== null ? (int)ceil($maxPrice / 500) * 500 : 25000,
+        ];
+    }
+
     public function index(Request $request)
     {
         $query = Product::with(['category', 'subCategory', 'brand', 'collection', 'images', 'variants'])->where('is_active', true);
 
         if ($request->filled('category')) {
-            $catSlug = $request->category;
-            $query->whereHas('category', function ($q) use ($catSlug) {
-                $q->where('slug', $catSlug)->orWhere('id', $catSlug);
-            });
-        }
-
-        if ($request->filled('sub_category') || $request->filled('subcategory')) {
-            $subVal = $request->get('sub_category', $request->get('subcategory'));
-            $query->whereHas('subCategory', function ($q) use ($subVal) {
-                $q->where('slug', $subVal)->orWhere('name', $subVal)->orWhere('id', $subVal);
-            });
-        }
-
-        if ($request->filled('brand')) {
-            $brandVal = $request->brand;
-            $query->whereHas('brand', function ($q) use ($brandVal) {
-                $q->where('slug', $brandVal)->orWhere('name', $brandVal)->orWhere('id', $brandVal);
-            });
+            $cats = self::parseCsvParam($request->category);
+            if (!empty($cats)) {
+                $query->whereHas('category', function ($q) use ($cats) {
+                    $q->whereIn('slug', $cats)->orWhereIn('id', $cats);
+                });
+            }
         }
 
         if ($request->filled('collection')) {
-            $colSlug = $request->collection;
-            $query->whereHas('collection', function ($q) use ($colSlug) {
-                $q->where('slug', $colSlug);
-            });
+            $cols = self::parseCsvParam($request->collection);
+            if (!empty($cols)) {
+                $query->whereHas('collection', function ($q) use ($cols) {
+                    $q->whereIn('slug', $cols)->orWhereIn('id', $cols);
+                });
+            }
         }
 
         if ($request->filled('search')) {
-            $s = $request->search;
+            $s = trim((string)$request->search);
             $query->where(function ($q) use ($s) {
                 $q->where('name', 'like', "%{$s}%")
                   ->orWhere('description', 'like', "%{$s}%")
-                  ->orWhere('fabric', 'like', "%{$s}%");
+                  ->orWhere('fabric', 'like', "%{$s}%")
+                  ->orWhere('pattern', 'like', "%{$s}%")
+                  ->orWhere('occasion', 'like', "%{$s}%");
             });
         }
 
-        if ($request->filled('minPrice')) {
-            $query->where('selling_price', '>=', (float)$request->minPrice);
+        // Compute dynamic filter facets scoped to the active category / collection / search
+        $facets = self::buildFacets($query);
+
+        $subParam = $request->get('sub_category', $request->get('subcategory', $request->get('sub')));
+        $subs = self::parseCsvParam($subParam);
+        if (!empty($subs)) {
+            $lowerSubs = array_map('strtolower', $subs);
+            $query->whereHas('subCategory', function ($q) use ($subs, $lowerSubs) {
+                $q->whereIn('slug', $subs)
+                  ->orWhereIn('id', $subs)
+                  ->orWhereIn(\Illuminate\Support\Facades\DB::raw('LOWER(name)'), $lowerSubs);
+            });
         }
 
-        if ($request->filled('maxPrice')) {
-            $query->where('selling_price', '<=', (float)$request->maxPrice);
+        $brands = self::parseCsvParam($request->brand);
+        if (!empty($brands)) {
+            $lowerBrands = array_map('strtolower', $brands);
+            $query->whereHas('brand', function ($q) use ($brands, $lowerBrands) {
+                $q->whereIn('slug', $brands)
+                  ->orWhereIn('id', $brands)
+                  ->orWhereIn(\Illuminate\Support\Facades\DB::raw('LOWER(name)'), $lowerBrands);
+            });
         }
 
-        // Sorting
-        $sortBy = $request->get('sortBy', 'newest');
+        if ($request->filled('filter')) {
+            $f = strtolower(trim((string)$request->filter));
+            if ($f === 'featured') {
+                $query->where('is_featured', true);
+            } elseif (in_array($f, ['new_arrivals', 'new_arrival', 'new'], true)) {
+                $query->where('is_new_arrival', true);
+            } elseif ($f === 'trending') {
+                $query->where('is_trending', true);
+            } elseif (in_array($f, ['bestseller', 'bestsellers'], true)) {
+                $query->where('is_bestseller', true);
+            }
+        }
+
+        $inStockOnly = strtolower((string)$request->get('availability', '')) === 'in_stock';
+        if ($inStockOnly) {
+            $query->where(function ($q) {
+                $q->where('stock', '>', 0)
+                  ->orWhereHas('variants', fn($vq) => $vq->where('stock', '>', 0));
+            });
+        }
+
+        $sizes = self::parseCsvParam($request->size);
+        if (!empty($sizes)) {
+            $lowerSizes = array_map('strtolower', $sizes);
+            $defaultSizes = ['s', 'm', 'l', 'xl'];
+            $hasDefaultSize = !empty(array_intersect($lowerSizes, $defaultSizes));
+            $query->where(function ($outer) use ($lowerSizes, $inStockOnly, $hasDefaultSize) {
+                $outer->whereHas('variants', function ($vq) use ($lowerSizes, $inStockOnly) {
+                    $vq->whereIn(\Illuminate\Support\Facades\DB::raw('LOWER(size)'), $lowerSizes);
+                    if ($inStockOnly) {
+                        $vq->where('stock', '>', 0);
+                    }
+                });
+                if ($hasDefaultSize) {
+                    $outer->orWhere(function ($noVar) use ($inStockOnly) {
+                        $noVar->doesntHave('variants');
+                        if ($inStockOnly) {
+                            $noVar->where('stock', '>', 0);
+                        }
+                    });
+                }
+            });
+        }
+
+        $colors = self::parseCsvParam($request->color);
+        if (!empty($colors)) {
+            $lowerColors = array_map('strtolower', $colors);
+            $query->whereHas('variants', function ($vq) use ($lowerColors) {
+                $vq->where(function ($cq) use ($lowerColors) {
+                    foreach ($lowerColors as $c) {
+                        $cq->orWhereRaw("LOWER(COALESCE(color, '')) = ?", [$c])
+                           ->orWhereRaw("LOWER(COALESCE(color, '')) LIKE ?", ['%' . $c . '%']);
+                    }
+                });
+            });
+        }
+
+        self::applyLikeAttributeFilter($query, 'fabric', self::parseCsvParam($request->fabric));
+        self::applyLikeAttributeFilter($query, 'occasion', self::parseCsvParam($request->occasion));
+        self::applyLikeAttributeFilter($query, 'pattern', self::parseCsvParam($request->pattern));
+        self::applyLikeAttributeFilter($query, 'fit', self::parseCsvParam($request->fit));
+
+        if ($request->filled('discount') && is_numeric($request->discount)) {
+            $minDisc = (int)$request->discount;
+            $query->where(function ($q) use ($minDisc) {
+                $q->where('discount', '>=', $minDisc)
+                  ->orWhereRaw('CASE WHEN mrp > 0 THEN ROUND(((mrp - selling_price) / mrp) * 100) ELSE 0 END >= ?', [$minDisc]);
+            });
+        }
+
+        if ($request->filled('minPrice') && is_numeric($request->minPrice)) {
+            $minP = (float)$request->minPrice;
+            $query->where(function ($q) use ($minP) {
+                $q->where('selling_price', '>=', $minP)
+                  ->orWhereHas('variants', fn($vq) => $vq->where('price', '>=', $minP));
+            });
+        }
+
+        if ($request->filled('maxPrice') && is_numeric($request->maxPrice)) {
+            $maxP = (float)$request->maxPrice;
+            $query->where(function ($q) use ($maxP) {
+                $q->where('selling_price', '<=', $maxP)
+                  ->orWhereHas('variants', fn($vq) => $vq->where('price', '<=', $maxP));
+            });
+        }
+
+        // Sorting (accept both `sortBy` and `sort`)
+        $sortBy = $request->get('sortBy', $request->get('sort', 'newest'));
         switch ($sortBy) {
             case 'price_low_high':
                 $query->orderBy('selling_price', 'asc');
@@ -374,11 +581,17 @@ class ProductController extends Controller
             case 'price_high_low':
                 $query->orderBy('selling_price', 'desc');
                 break;
+            case 'discount':
+                $query->orderBy('discount', 'desc')->orderBy('id', 'desc');
+                break;
             case 'rating':
-                $query->orderBy('rating', 'desc');
+                $query->orderBy('rating', 'desc')->orderBy('reviews_count', 'desc');
                 break;
             case 'bestseller':
-                $query->orderBy('is_bestseller', 'desc');
+                $query->orderBy('is_bestseller', 'desc')->orderBy('id', 'desc');
+                break;
+            case 'recommended':
+                $query->orderBy('is_featured', 'desc')->orderBy('is_bestseller', 'desc')->orderBy('id', 'desc');
                 break;
             case 'newest':
             default:
@@ -386,7 +599,7 @@ class ProductController extends Controller
                 break;
         }
 
-        $perPage = (int)$request->get('perPage', 12);
+        $perPage = (int)$request->get('perPage', $request->get('limit', 12));
         $paginator = $query->paginate($perPage);
 
         $products = collect($paginator->items())->map(fn($p) => self::formatProduct($p));
@@ -405,7 +618,8 @@ class ProductController extends Controller
                     'hasPrevPage' => $paginator->currentPage() > 1
                 ],
                 'meta' => [
-                    'totalCount' => $paginator->total()
+                    'totalCount' => $paginator->total(),
+                    'facets' => $facets,
                 ]
             ]
         ]);
