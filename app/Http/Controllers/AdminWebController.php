@@ -23,6 +23,7 @@ use App\Models\Banner;
 use App\Models\SectionBanner;
 use App\Models\Setting;
 use App\Services\OrderMailService;
+use App\Services\UploadStorage;
 
 class AdminWebController extends Controller
 {
@@ -457,13 +458,7 @@ class AdminWebController extends Controller
 
     private function saveProductImageFile($file, string $prefix = 'prod'): string
     {
-        $destDir = public_path('uploads/products');
-        if (!is_dir($destDir)) {
-            mkdir($destDir, 0755, true);
-        }
-        $filename = $prefix . '_' . time() . '_' . Str::random(6) . '.' . $file->getClientOriginalExtension();
-        $file->move($destDir, $filename);
-        return '/uploads/products/' . $filename;
+        return UploadStorage::saveFile($file, 'products', $prefix);
     }
 
     private function collectGalleryUrls(Request $request): array
@@ -833,10 +828,7 @@ class AdminWebController extends Controller
         if ($url && str_starts_with($url, '/uploads/products/')) {
             $stillUsed = ProductImage::where('url', $url)->exists();
             if (!$stillUsed) {
-                $fullPath = public_path(ltrim($url, '/'));
-                if (is_file($fullPath)) {
-                    @unlink($fullPath);
-                }
+                UploadStorage::deleteByUrl($url);
             }
         }
 
@@ -923,10 +915,7 @@ class AdminWebController extends Controller
 
         $imageUrl = $validated['image_url'] ?? null;
         if ($request->hasFile('image_file')) {
-            $file = $request->file('image_file');
-            $filename = 'cat_' . time() . '_' . Str::random(6) . '.' . $file->getClientOriginalExtension();
-            $file->move(public_path('uploads/categories'), $filename);
-            $imageUrl = '/uploads/categories/' . $filename;
+            $imageUrl = UploadStorage::saveFile($request->file('image_file'), 'categories', 'cat');
         }
 
         $subcategories = [];
@@ -970,10 +959,7 @@ class AdminWebController extends Controller
 
         $imageUrl = $category->image;
         if ($request->hasFile('image_file')) {
-            $file = $request->file('image_file');
-            $filename = 'cat_' . time() . '_' . Str::random(6) . '.' . $file->getClientOriginalExtension();
-            $file->move(public_path('uploads/categories'), $filename);
-            $imageUrl = '/uploads/categories/' . $filename;
+            $imageUrl = UploadStorage::saveFile($request->file('image_file'), 'categories', 'cat');
         } elseif ($request->filled('image_url')) {
             $imageUrl = $request->input('image_url');
         }
@@ -1040,10 +1026,7 @@ class AdminWebController extends Controller
 
         $imageUrl = $validated['image_url'] ?? null;
         if ($request->hasFile('image_file')) {
-            $file = $request->file('image_file');
-            $filename = 'subcat_' . time() . '_' . Str::random(6) . '.' . $file->getClientOriginalExtension();
-            $file->move(public_path('uploads/subcategories'), $filename);
-            $imageUrl = '/uploads/subcategories/' . $filename;
+            $imageUrl = UploadStorage::saveFile($request->file('image_file'), 'subcategories', 'subcat');
         }
 
         SubCategory::create([
@@ -1082,10 +1065,7 @@ class AdminWebController extends Controller
 
         $imageUrl = $subCategory->image;
         if ($request->hasFile('image_file')) {
-            $file = $request->file('image_file');
-            $filename = 'subcat_' . time() . '_' . Str::random(6) . '.' . $file->getClientOriginalExtension();
-            $file->move(public_path('uploads/subcategories'), $filename);
-            $imageUrl = '/uploads/subcategories/' . $filename;
+            $imageUrl = UploadStorage::saveFile($request->file('image_file'), 'subcategories', 'subcat');
         } elseif ($request->filled('image_url')) {
             $imageUrl = $request->input('image_url');
         }
@@ -1136,10 +1116,7 @@ class AdminWebController extends Controller
 
         $logoUrl = $validated['logo_url'] ?? null;
         if ($request->hasFile('logo_file')) {
-            $file = $request->file('logo_file');
-            $filename = 'brand_' . time() . '_' . Str::random(6) . '.' . $file->getClientOriginalExtension();
-            $file->move(public_path('uploads/brands'), $filename);
-            $logoUrl = '/uploads/brands/' . $filename;
+            $logoUrl = UploadStorage::saveFile($request->file('logo_file'), 'brands', 'brand');
         }
 
         Brand::create([
@@ -1178,10 +1155,7 @@ class AdminWebController extends Controller
 
         $logoUrl = $brand->logo;
         if ($request->hasFile('logo_file')) {
-            $file = $request->file('logo_file');
-            $filename = 'brand_' . time() . '_' . Str::random(6) . '.' . $file->getClientOriginalExtension();
-            $file->move(public_path('uploads/brands'), $filename);
-            $logoUrl = '/uploads/brands/' . $filename;
+            $logoUrl = UploadStorage::saveFile($request->file('logo_file'), 'brands', 'brand');
         } elseif ($request->filled('logo_url')) {
             $logoUrl = $request->input('logo_url');
         }
@@ -1227,18 +1201,10 @@ class AdminWebController extends Controller
             'mobile_image_url' => 'nullable|string',
         ]);
 
-        $targetDir = public_path('uploads/banners');
-        if (!file_exists($targetDir)) {
-            @mkdir($targetDir, 0777, true);
-        }
-
         // 1. Desktop Image
         $imageUrl = null;
         if ($request->hasFile('image_file')) {
-            $file = $request->file('image_file');
-            $filename = 'banner_' . time() . '_' . Str::random(6) . '.' . $file->getClientOriginalExtension();
-            $file->move($targetDir, $filename);
-            $imageUrl = '/uploads/banners/' . $filename;
+            $imageUrl = UploadStorage::saveFile($request->file('image_file'), 'banners', 'banner');
         } elseif ($request->filled('image_url')) {
             $imageUrl = $request->input('image_url');
         }
@@ -1250,10 +1216,7 @@ class AdminWebController extends Controller
         // 2. Mobile Image (Higher height portrait banner)
         $mobileImageUrl = null;
         if ($request->hasFile('mobile_image_file')) {
-            $mFile = $request->file('mobile_image_file');
-            $mFilename = 'banner_mob_' . time() . '_' . Str::random(6) . '.' . $mFile->getClientOriginalExtension();
-            $mFile->move($targetDir, $mFilename);
-            $mobileImageUrl = '/uploads/banners/' . $mFilename;
+            $mobileImageUrl = UploadStorage::saveFile($request->file('mobile_image_file'), 'banners', 'banner_mob');
         } elseif ($request->filled('mobile_image_url')) {
             $mobileImageUrl = $request->input('mobile_image_url');
         }
@@ -1294,27 +1257,16 @@ class AdminWebController extends Controller
             'mobile_image_url' => 'nullable|string',
         ]);
 
-        $targetDir = public_path('uploads/banners');
-        if (!file_exists($targetDir)) {
-            @mkdir($targetDir, 0777, true);
-        }
-
         // 1. Desktop Image
         if ($request->hasFile('image_file')) {
-            $file = $request->file('image_file');
-            $filename = 'banner_' . time() . '_' . Str::random(6) . '.' . $file->getClientOriginalExtension();
-            $file->move($targetDir, $filename);
-            $banner->image = '/uploads/banners/' . $filename;
+            $banner->image = UploadStorage::saveFile($request->file('image_file'), 'banners', 'banner');
         } elseif ($request->filled('image_url')) {
             $banner->image = $request->input('image_url');
         }
 
         // 2. Mobile Image
         if ($request->hasFile('mobile_image_file')) {
-            $mFile = $request->file('mobile_image_file');
-            $mFilename = 'banner_mob_' . time() . '_' . Str::random(6) . '.' . $mFile->getClientOriginalExtension();
-            $mFile->move($targetDir, $mFilename);
-            $banner->mobile_image = '/uploads/banners/' . $mFilename;
+            $banner->mobile_image = UploadStorage::saveFile($request->file('mobile_image_file'), 'banners', 'banner_mob');
         } elseif ($request->filled('mobile_image_url')) {
             $banner->mobile_image = $request->input('mobile_image_url');
         }
@@ -1418,27 +1370,16 @@ class AdminWebController extends Controller
             'subtitle' => 'nullable|string',
         ]);
 
-        $targetDir = public_path('uploads/banners');
-        if (!file_exists($targetDir)) {
-            @mkdir($targetDir, 0777, true);
-        }
-
         // 1. Desktop Image
         if ($request->hasFile('image_file')) {
-            $file = $request->file('image_file');
-            $filename = 'sec_' . $banner->section_key . '_' . $banner->slot_number . '_' . time() . '.' . $file->getClientOriginalExtension();
-            $file->move($targetDir, $filename);
-            $banner->image = '/uploads/banners/' . $filename;
+            $banner->image = UploadStorage::saveFile($request->file('image_file'), 'banners', 'sec_' . $banner->section_key . '_' . $banner->slot_number);
         } elseif ($request->filled('image_url')) {
             $banner->image = $request->input('image_url');
         }
 
         // 2. Mobile Image (Optional / Higher Height)
         if ($request->hasFile('mobile_image_file')) {
-            $mFile = $request->file('mobile_image_file');
-            $mFilename = 'sec_mob_' . $banner->section_key . '_' . $banner->slot_number . '_' . time() . '.' . $mFile->getClientOriginalExtension();
-            $mFile->move($targetDir, $mFilename);
-            $banner->mobile_image = '/uploads/banners/' . $mFilename;
+            $banner->mobile_image = UploadStorage::saveFile($request->file('mobile_image_file'), 'banners', 'sec_mob_' . $banner->section_key . '_' . $banner->slot_number);
         } elseif ($request->filled('mobile_image_url')) {
             $banner->mobile_image = $request->input('mobile_image_url');
         }
@@ -1597,28 +1538,14 @@ class AdminWebController extends Controller
     {
         // 1. Brand Logo File Upload
         if ($request->hasFile('brandLogo_file')) {
-            $file = $request->file('brandLogo_file');
-            $targetDir = public_path('uploads/settings');
-            if (!file_exists($targetDir)) {
-                @mkdir($targetDir, 0777, true);
-            }
-            $filename = 'logo_' . time() . '.' . $file->getClientOriginalExtension();
-            $file->move($targetDir, $filename);
-            Setting::set('brandLogo', '/uploads/settings/' . $filename);
+            Setting::set('brandLogo', UploadStorage::saveFile($request->file('brandLogo_file'), 'settings', 'logo'));
         } elseif ($request->filled('brandLogo_url')) {
             Setting::set('brandLogo', $request->input('brandLogo_url'));
         }
 
         // 2. Favicon Upload
         if ($request->hasFile('brandFavicon_file')) {
-            $file = $request->file('brandFavicon_file');
-            $targetDir = public_path('uploads/settings');
-            if (!file_exists($targetDir)) {
-                @mkdir($targetDir, 0777, true);
-            }
-            $filename = 'favicon_' . time() . '.' . $file->getClientOriginalExtension();
-            $file->move($targetDir, $filename);
-            Setting::set('brandFavicon', '/uploads/settings/' . $filename);
+            Setting::set('brandFavicon', UploadStorage::saveFile($request->file('brandFavicon_file'), 'settings', 'favicon'));
         }
 
         // 3. Text Fields

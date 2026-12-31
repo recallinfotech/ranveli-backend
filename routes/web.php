@@ -2,6 +2,25 @@
 
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\AdminWebController;
+use App\Services\UploadStorage;
+
+// Serve persistent uploaded images safely (even when stored outside git-deployed public_html)
+Route::get('/uploads/{path}', function (string $path) {
+    $fullPath = UploadStorage::resolveFile($path);
+    if (!$fullPath) {
+        abort(404);
+    }
+
+    return response()->file($fullPath, [
+        'Cache-Control' => 'public, max-age=31536000',
+    ]);
+})->where('path', '.*')->withoutMiddleware([
+    \Illuminate\Cookie\Middleware\EncryptCookies::class,
+    \Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse::class,
+    \Illuminate\Session\Middleware\StartSession::class,
+    \Illuminate\View\Middleware\ShareErrorsFromSession::class,
+    \Illuminate\Foundation\Http\Middleware\ValidateCsrfToken::class,
+]);
 
 // Fallback login route for Laravel default auth middleware
 Route::get('/login', [AdminWebController::class, 'loginForm'])->name('login');
